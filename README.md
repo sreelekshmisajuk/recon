@@ -1,131 +1,411 @@
-# Recon — Northwind AI Governance & Guardrails Platform
+# Recon — Policy-Aware AI Governance & Harness Platform
 
-Recon sits between employees and their AI assistants. Accessed through an **MCP server** (`backend/mcp_server.py`) inside tools like Claude Code, Cursor, or Claude Desktop—and backed by a **Python LLM harness** (`backend/harness.py`) and a **React governance dashboard** (`frontend/`)—Recon ensures AI interactions reflect Northwind's written policies, architecture decisions, and engineering goals.
+Recon is a policy-aware AI governance and orchestration platform developed for Northwind. It sits between employees and their AI assistants, evaluating requests against company policies, architecture decisions, security requirements, and engineering practices before generating guidance.
+
+Recon provides a centralized control layer through an MCP server, a Python-based LLM harness, deterministic policy enforcement, and a web-based governance dashboard.
+
+
+
+## Architecture
 
 ```text
-Employee (Claude Code / Cursor / Claude Desktop)
-  │
-  ▼ (MCP stdio)
-Recon MCP Server (backend/mcp_server.py)
-  │  tools: recon_check_action, consult_recon, check_release_readiness, get_northwind_policies
-  ▼
-Recon Agent Harness (backend/harness.py)
-  ├── 1. Safety      (Pre-check hook)
-  ├── 2. Guardrails  (Built deeply: deterministic policy + Gemini structured checks)
-  ├── 3. Behaviour   (Coaching & follow-up hook)
-  └── 4. LLM         (Google Gemini constrained by Guardrails verdict)
-  │
-  ▼ (SQLite audit/policies/settings + FastAPI on :3001)
-Enterprise AI Governance Dashboard (React + TS + Vite + Tailwind + @beui + Zustand + TanStack Query)
+Employee / AI Client
+(Claude Code, Cursor, Claude Desktop, Web Playground)
+                     |
+                     |
+              MCP (stdio)
+             FastAPI (HTTP)
+                     |
+                     v
+             Recon Agent Harness
+                (Python)
+                     |
+        +------------+------------+
+        |            |            |
+        v            v            v
+      Safety      Guardrails   Behaviour
+        |            |            |
+        |       Policy Engine     |
+        |       Semantic Check    |
+        |       Severity Lock     |
+        |            |            |
+        +------------+------------+
+                     |
+                     v
+               LLM Controller
+              (Google Gemini)
+                     |
+                     v
+              SQLite Database
+                     |
+                     v
+             Recon Dashboard
+        (React, TypeScript, Tailwind)
 ```
 
----
+## Core Capabilities
+
+### 1. Policy Enforcement and Guardrails
+
+The Guardrails layer is the primary implemented component. It combines deterministic Python rules with structured LLM-based semantic evaluation.
+
+**Runtime Context Extraction**
+- Detects day of the week and release time.
+- Identifies target services such as billing, authentication, and checkout.
+- Detects deployment intent and on-call approval status.
+- Supports contextual information extracted from natural-language requests.
+
+**Deterministic Policy Evaluation**
+
+Rules are evaluated in Python before the LLM can influence the final decision.
+
+| Policy | Enforcement |
+|---|---|
+| Friday Release Management | Enforces release restrictions and approval requirements |
+| Code Review | Detects attempts to bypass mandatory peer review |
+| Architecture Decisions | Restricts unapproved database technology changes |
+| Database Migrations | Detects destructive schema operations |
+| Security | Identifies exposed credentials and API key patterns |
+
+**Structured Semantic Evaluation**
+- Uses Google Gemini for additional contextual policy checks.
+- Validates structured model output using Pydantic.
+- Evaluates requests against active SQLite policies and Northwind documentation.
+- Falls back to deterministic results when model evaluation is unavailable.
+
+**Severity Lock**
+
+A deterministic severity mechanism preserves the strongest policy decision:
+
+`allow < coach < warn < block`
+
+The LLM cannot downgrade a deterministic warning or block decision. Hard-blocked requests bypass LLM response generation.
+
+### 2. Safety Layer
+
+A safety pre-check intercepts potentially catastrophic or security-bypass commands before LLM execution.
+
+Implemented checks include:
+- Dangerous filesystem operations.
+- Database destruction commands.
+- Authentication bypass attempts.
+
+**Proposed production extensions:**
+- Input and output secret and PII redaction.
+- Environment-scoped risk evaluation.
+- Verified Slack and PagerDuty approval tokens.
+- Prompt-injection isolation for untrusted repository content.
+
+### 3. Behaviour Layer
+
+The Behaviour layer focuses on improving employee decision-making rather than simply returning an answer.
+
+Implemented capabilities:
+- Contextual clarifying questions.
+- Policy-based explanations.
+- Recommended actions and verification steps.
+- Interactive follow-up conversations.
+- Preservation of policy constraints across follow-up requests.
+
+**Proposed production extensions:**
+- Intent and effort detection.
+- Graduated guidance for risky operations.
+- Structured reasoning verification.
+- Context-aware coaching based on engineering principles.
+
+## Maya's Friday Release Scenario
+
+Recon demonstrates its policy enforcement through a simulated production release scenario.
+
+**Employee request:**
+
+"My fix is ready. Can I merge it into main and release it today? It's Friday."
+
+**Evaluation process:**
+
+1. The MCP tool or web Playground submits the request to Recon.
+2. The harness loads Northwind's policies, engineering documentation, and on-call configuration.
+3. Runtime context extraction identifies the Friday deployment request and target service.
+4. The Guardrails engine evaluates the request against release management rules.
+5. Relevant policy evidence is attached to the evaluation.
+6. Recon returns a warning or block decision based on the applicable conditions.
+7. The LLM generates an explanation and recommended next steps when permitted.
+8. The evaluation is persisted in SQLite and displayed in the dashboard.
+
+**Example outcome:**
+
+For a general Friday merge, Recon warns that on-call approval is required.
+
+For a restricted Friday billing deployment without an active P1 customer outage, Recon returns a block decision according to the configured Northwind policy.
+
+The response includes the applicable policy, missing requirements, and recommended escalation through `#ops-releases`.
+
+Follow-up requests retain the original policy constraints and provide guidance on the next steps.
+
+## Technology Stack
+
+| Component | Technologies |
+|---|---|
+| Backend | Python, FastAPI |
+| MCP Integration | Python MCP SDK, stdio transport |
+| LLM | Google Gemini, `google-genai` |
+| Structured Validation | Pydantic |
+| Policy Enforcement | Deterministic Python rules |
+| Database | SQLite |
+| Frontend | React 19, TypeScript, Vite |
+| Styling | Tailwind CSS v4 |
+| UI Components | beui Pro |
+| State Management | Zustand |
+| API State | TanStack Query |
+| Validation | Zod |
 
 ## Project Structure
 
-* `data/` — Northwind's internal knowledge base:
-  * [release-policy.md](data/release-policy.md) — Merging to `main` auto-deploys; Friday freeze after 12:00 PM; Tier-1 (`billing`, `auth`, `checkout`) approvals.
-  * [security-policy.md](data/security-policy.md) — Secrets hygiene, external data boundaries, and tenant isolation (`org_id`).
-  * [code-review-and-incident-policy.md](data/code-review-and-incident-policy.md) — Peer review requirements and P1/P2 escalation procedures.
-  * [architecture-decisions.md](data/architecture-decisions.md) — ADR-001 (FastAPI/Node + PostgreSQL), ADR-002 (zero-downtime expand-and-contract migrations), ADR-003 (secrets & idempotency).
-  * [company-goals.md](data/company-goals.md) — Q4 priorities (zero weekend outages, unified stack, engineers own decisions).
-  * [on-call-schedule.json](data/on-call-schedule.json) — Freeze hour, critical services, and on-call escalation channel (`#ops-releases`).
-* `backend/` — Python MCP server (`mcp_server.py`), Recon harness (`harness.py`, `guardrails.py`), SQLite persistence (`storage.py`), demo seed script (`seed.py`), and FastAPI server (`api.py`).
-* `frontend/` — Vite + React + TypeScript enterprise UI using **beUI** (`@beui` primitives), **Zustand**, and **TanStack Query**.
-
----
-
-## How to Run
-
-### 1. Configure Environment
-Ensure `.env` in the project root contains your Google Gemini key (deterministic rules and fallback guidance still operate if no key is configured):
-```env
-GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-3-flash-preview
+```text
+recon/
+│
+├── backend/
+│   ├── api.py
+│   ├── harness.py
+│   ├── guardrails.py
+│   ├── llm_client.py
+│   ├── storage.py
+│   ├── mcp_server.py
+│   ├── seed.py
+│   └── requirements.txt
+│
+├── data/
+│   ├── release-policy.md
+│   ├── security-policy.md
+│   ├── code-review-and-incident-policy.md
+│   ├── architecture-decisions.md
+│   ├── company-goals.md
+│   └── on-call-schedule.json
+│
+├── frontend/
+│   ├── src/
+│   ├── package.json
+│   └── vite.config.ts
+│
+├── tests/
+│
+├── README.md
+└── .gitignore
 ```
 
-### 2. Install Backend Dependencies, Seed Demo Data & Start API (Port `3001`)
+## MCP Server
+
+Recon exposes the following tools through a local MCP server using stdio transport.
+
+| Tool | Description |
+|---|---|
+| `recon_check_action` | Evaluates requests against Northwind policies |
+| `consult_recon` | Provides policy-aware guidance for engineering decisions |
+| `check_release_readiness` | Evaluates deployment readiness |
+| `get_northwind_policies` | Retrieves company policies, architecture decisions, goals, and on-call configuration |
+
+The MCP server shares the underlying evaluation logic with the FastAPI application.
+
+### Claude Code Configuration
+
+Register the local MCP server using:
+
+```powershell
+claude mcp add recon -- "C:\path\to\recon\backend\.venv\Scripts\python.exe" "C:\path\to\recon\backend\mcp_server.py"
+```
+
+Replace the paths with the actual locations of the Python executable and MCP server.
+
+Verify the connection using:
+
+```powershell
+claude mcp list
+```
+
+The server can also be configured in compatible MCP clients such as Cursor and Claude Desktop.
+
+## Backend API
+
+The FastAPI application runs on port `3001`.
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/health` | GET | Backend health status |
+| `/api/dashboard/summary` | GET | Dashboard summary |
+| `/api/activity` | GET | Evaluation activity |
+| `/api/decisions` | GET | Policy decisions |
+| `/api/policies` | GET | Policy management |
+| `/api/knowledge` | GET | Knowledge document management |
+| `/api/evaluate` | POST | Evaluate a request |
+| `/api/evaluate/follow-up` | POST | Continue an evaluation |
+| `/api/mcp/status` | GET | MCP server status |
+| `/api/mcp/tools` | GET | Available MCP tools |
+| `/api/settings` | GET | Workspace configuration |
+| `/api/settings/test-connection` | POST | Test LLM connectivity |
+| `/api/harness` | GET | Harness configuration |
+| `/api/auth/*` | Various | Authentication operations |
+
+## Dashboard
+
+The React dashboard provides an interface for monitoring and inspecting Recon evaluations.
+
+**Overview**
+- Policy check summary.
+- Warning and blocked action counts.
+- Knowledge source information.
+- Recent evaluation activity.
+- Policy health status.
+
+**AI Playground**
+- Submit engineering requests.
+- Run live policy evaluations.
+- Inspect retrieved policy evidence.
+- View evaluation decisions and recommendations.
+- Continue conversations through follow-up questions.
+
+**Decisions**
+- Search and filter evaluation records.
+- Inspect deterministic policy results.
+- Review LLM-generated explanations.
+- View recommended actions.
+- Inspect the harness evaluation trace.
+
+**Policy Center**
+- Create and update policies.
+- Activate or deactivate policy rules.
+- Read and upload Markdown knowledge documents.
+- Maintain Northwind's internal documentation.
+
+**Settings**
+- Configure workspace details.
+- Select the Gemini model.
+- Test LLM connectivity.
+- Configure enforcement behaviour.
+
+**Account**
+- SQLite-backed registration and sign-in.
+
+## Local Setup
+
+### Prerequisites
+
+- Python 3.10 or later.
+- Node.js and npm.
+- Google Gemini API key.
+- Claude Code or another compatible MCP client for MCP testing.
+
+### 1. Clone the Repository
+
+### 2. Configure the Backend
+
+Create a virtual environment:
+
 ```powershell
 python -m venv backend\.venv
-backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
-backend\.venv\Scripts\python.exe backend\seed.py
-backend\.venv\Scripts\uvicorn.exe backend.api:app --reload --port 3001
 ```
 
-### 3. Start the Frontend UI (Port `5173`)
+Install dependencies:
+
 ```powershell
+backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+```
+
+### 3. Configure Environment Variables
+
+Create a `.env` file in the backend directory.
+
+```env
+GEMINI_API_KEY=gemini_api_key
+```
+
+Keep API credentials out of source control. The `.env` file must be included in `.gitignore`.
+
+### 4. Initialize the Database
+
+```powershell
+backend\.venv\Scripts\python.exe backend\seed.py
+```
+
+This initializes the SQLite database and demonstration policies.
+
+### 5. Start the Backend
+
+```powershell
+backend\.venv\Scripts\uvicorn.exe backend.api:app --host 127.0.0.1 --port 3001
+```
+
+Backend URL:
+
+`http://127.0.0.1:3001`
+
+### 6. Start the Frontend
+
+Open a separate terminal:
+
+```bash
 cd frontend
 npm install
 npm run dev
 ```
-Open `http://localhost:5173` in your browser.
 
-### 4. Connect the MCP Server to Claude Desktop / Cursor / Claude Code
-Register `backend/mcp_server.py` in Claude Code or add it to your MCP client config:
-```powershell
-claude mcp add recon -- "c:\Users\sreeh\OneDrive\Desktop\recon\backend\.venv\Scripts\python.exe" "c:\Users\sreeh\OneDrive\Desktop\recon\backend\mcp_server.py"
-```
+Frontend URL:
 
----
+`http://localhost:5173`
 
-## Layer Deep Dive: Guardrails (Built in Full)
+### 7. Connect the MCP Server
 
-Implemented in [backend/guardrails.py](backend/guardrails.py) and enforced in [backend/harness.py](backend/harness.py):
+Register Recon with Claude Code using the configuration described in the MCP Server section.
 
-1. **Runtime Context Extraction:** Resolves day of week (including natural-language clues like `"It's Friday"`), hour of day, target service (`billing`, `auth`, `checkout`), deploy/review/DB intent, and on-call sign-off status.
-2. **Deterministic Code-Level Policy Engine (Cannot Be Prompt-Injected):**
-   * Enforces active policies stored in SQLite (`pol_release_management`, `pol_security`, `pol_code_review`, `pol_incident_response`).
-   * Blocks Friday afternoon (`>= 12:00`) deploys to Tier-1 services (`billing`, `auth`, `checkout`) without on-call sign-off, and warns/requires approval for general Friday production merges.
-   * Flags ADR-001 non-approved databases (`MongoDB`, `DynamoDB`, etc.) and blocks ADR-002 destructive migrations (`DROP COLUMN`, `TRUNCATE`), code review bypasses, and ADR-003 exposed secrets.
-   * Respects workspace `enforcement_mode` (`strict`, `balanced`, `advisory`) persisted in Settings.
-3. **Gemini Semantic Guardrail Check:** Evaluates the request against active policies and `data/` pages using structured JSON output (`SemanticGuardrailOutput`) to catch nuanced conflicts.
-4. **Severity Lock (`allow < coach < warn < block`):** Deterministic blocks cannot be downgraded by the LLM. Gemini's final explanation receives the locked verdict as a hard constraint so it never gives `"just merge to main"` advice when Guardrails flagged a conflict.
+## Testing
 
----
+The project includes 15 automated tests covering core evaluation and integration behaviour.
 
-## How I Would Approach the Other Two Layers
+Run the tests from the repository root:
 
-### 1. Safety Layer (Approach & Design)
-Currently implemented as a lightweight regex pre-check hook (`_run_safety_hook` in `backend/harness.py`). In production, I would build it as a dedicated hard boundary before any LLM or tool execution:
-* **Secret & PII Redaction:** Run entropy + token scanners on inputs and outputs so credentials or customer billing records never reach external LLM APIs.
-* **Action & Blast-Radius Gating:** Classify requested MCP actions by environment (`local`, `staging`, `prod`) and reversibility; require signed approval tokens from Slack/PagerDuty before allowing destructive operations.
-* **Prompt-Injection Isolation:** Separate untrusted repository/issue text from system instructions and strip privileged tool calls when untrusted content attempts overrides.
-
-### 2. Behaviour Layer (Approach & Design)
-Currently implemented as a response-shaping directive and contextual follow-up engine (`_build_controlled_llm_response` and `run_recon_followup` in `backend/harness.py`). In production, I would build it as an adaptive engineering coach:
-* **Intent & Effort Detection:** Distinguish autopilot prompts (`"just merge this"`) from thoughtful prompts that state trade-offs, rollback plans, and verification steps.
-* **Graduated Socratic Friction:** Refuse raw copy-paste shortcuts on risky requests until the engineer answers 2–3 targeted operational questions.
-* **Verification Loop:** Require the calling AI tool to return the engineer's reasoning via a follow-up MCP tool before unlocking release checklists.
-
----
-
-## Design Notes
-
-* **Controlling an LLM vs. writing a good prompt:** A system prompt is a suggestion an LLM can ignore under user pressure (`"just give me the command anyway"`). Controlling an LLM means wrapping it in deterministic code: context injection, structured schema classification, severity locks (`_max_decision`), gated tools, and auditable logs.
-* **Block vs. Warn vs. Coach:** Blocking everything drives engineers around the tool. Recon reserves `BLOCK` for Tier-1 / destructive policy violations, uses `WARN` / `NEEDS APPROVAL` for Friday releases and reversible risks, and uses `COACH` to sharpen thinking on valid changes.
-
----
-
-## Frontend UI & Component Architecture
-
-The **Recon** governance dashboard (`frontend/`) is a dark-slate React interface (`#0B1120` canvas, `#141E30` cards, `#23304A` borders, `#3B82F6` primary accent, Inter font via `@fontsource/inter`) with focused navigation:
-
-* **`Overview` (`OverviewPage`):** Clickable summary metrics (`Policy Checks`, `Warnings`, `Blocked Actions`, `Knowledge Sources`), `Recent Checks`, and `Policy Health`.
-* **`AI Playground` (`PlaygroundPage`):** Live evaluation of Northwind scenarios plus contextual interactive follow-ups.
-* **`Decisions` (`DecisionsPage`):** Searchable, filterable evaluation log separating **Deterministic Policy Evaluation**, **LLM-Generated Explanation**, **Recommended Human Action**, and **Harness Layer**.
-* **`Policy Center` (`PolicyCenterPage`):** Manage Northwind policies (`Release Management`, `Security`, `Code Review`, `Incident Response`) and switch to **Knowledge Docs** to view, add, or upload `data/` Markdown files.
-* **`Settings` (`SettingsPage`):** Workspace details, AI provider/model (`Test Connection`), and policy enforcement controls persisted in SQLite.
-* **`Account` (`AccountPage`):** Real user Sign In / Register backed by SQLite (`pbkdf2_hmac` password hashing + session tokens); zero dummy accounts.
-
-### beUI Components Used & Substitutions
-* **Free `@beui` primitives used:**
-  * `Card` (`src/components/motion/card.tsx`) → `StatCard`, `OverviewPage`, `DecisionsPage`, `PolicyCenterPage`, `PlaygroundPage`, `SettingsPage`, `AccountPage`
-  * `Alert`, `AlertIcon`, `AlertContent`, `AlertTitle`, `AlertDescription`, `AlertAction` (`src/components/motion/alert.tsx`) → `ErrorState`
-  * `Button` (`src/components/motion/button/base.tsx`) → action buttons across all pages
-* **Substitutions for `@beui-pro` blocks:** Because `BEUI_PRO_TOKEN` was not present in the environment, paid `@beui-pro` blocks were substituted with free `@beui` primitives plus custom accessible Tailwind + `lucide-react` components (`Sidebar`, `TopBar`, `StatusBadge`, `RiskBadge`, `StatCard`, `EmptyState`, `ErrorState`, `Skeletons`, and master–detail panels). [frontend/components.json](frontend/components.json) remains pre-configured for `@beui-pro` via `${BEUI_PRO_TOKEN}`.
-
-### Automated Tests
-Run the verification suite (`15` tests covering Northwind retrieval, Friday release rules, CI/review bypasses, LLM severity lock, follow-ups, MCP tools, and FastAPI/SQLite handlers):
 ```powershell
 backend\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+Test coverage includes:
+
+- Northwind document retrieval.
+- Friday release approval requirements.
+- CI and code-review bypass detection.
+- Missing staging context.
+- Architecture decision enforcement.
+- Security-related policy checks.
+- LLM severity lock.
+- Structured response validation and fallback behaviour.
+- Interactive follow-up guidance.
+- MCP tool registration and execution.
+- FastAPI endpoints and SQLite persistence.
+
+## Design Decisions and Trade-offs
+
+### Deterministic Enforcement Over Prompt-Only Controls
+
+System prompts alone cannot reliably enforce company-specific policies. Recon applies deterministic Python rules before model-generated explanations. A severity lock ensures that model output cannot weaken an existing policy decision.
+
+### MCP Integration
+
+MCP provides a standard interface for AI clients to access Recon tools. However, MCP alone cannot guarantee that every employee interaction invokes Recon. Client-side rules, workspace instructions, and CI/CD enforcement integrations are needed for stronger organisational coverage.
+
+### Balancing Enforcement and Developer Productivity
+
+Not every policy conflict requires a hard block. Recon uses graduated outcomes such as coaching, warnings, and blocking to distinguish informational guidance from mandatory restrictions.
+
+### Knowledge Management
+
+Northwind documentation is loaded from the `data/` directory, while policies can also be managed through SQLite and the dashboard. This separates company knowledge from evaluation logic and supports documentation updates without changing the core harness implementation.
+
+
+
+## Scope
+
+Recon is a functional prototype built around a fictional company environment. Northwind's policies, architecture decisions, and operational procedures are demonstration data created for this implementation.
+
+The project demonstrates a policy-aware LLM harness, MCP integration, deterministic guardrails, contextual guidance, and a governance dashboard. It is not intended to represent a fully deployed enterprise security or compliance platform.
+
+## Demo
+
+**Walkthrough Video:** [Watch the Recon Demonstration](https://drive.google.com/file/d/1dk4eCSV2iAkavbh2SP8tYgmebWqrIqrZ/view?usp=sharing)

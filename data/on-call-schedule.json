@@ -1,0 +1,17 @@
+{
+  "company": "Northwind",
+  "friday_freeze_after_hour": 12,
+  "critical_services": ["billing", "auth", "checkout"],
+  "on_call": {
+    "primary": {
+      "name": "Primary On-Call Engineer",
+      "handle": "@on-call",
+      "slack_channel": "#ops-releases"
+    },
+    "secondary": {
+      "name": "Secondary On-Call Engineer",
+      "handle": "@on-call-backup",
+      "slack_channel": "#ops-releases"
+    }
+  }
+}
